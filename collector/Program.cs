@@ -300,18 +300,124 @@ static unsafe class Etw
 // ------------------------------------------------------------------------------------------------ game and session
 sealed class GameInfo
 {
+    public readonly Guid Id = Guid.NewGuid();
     public int Pid;
     public string Exe = "", Path = "", Name = "", Store = "PC";
     public string? AppId, Img, Icon;
     public long? SteamMin;
     public DateTime Start;
-    public Process? Proc;
+    public required Process Proc;
+    public readonly GameStats Stats = new();
 }
+
+sealed class GameStats
+{
+    readonly List<int> _fpsHist = [];
+    readonly Queue<(long t, List<double> ms)> _recent = new();
+    readonly long[] _ftBuckets = new long[2001]; // 0.1 ms each, up to 200 ms
+    long _frames;
+    double _frameSecs, _maxFps, _minFps;
+    TimeSpan _lastCpu;
+    DateTime _lastCpuAt;
+    double _cpuPct, _ramGb;
+    double _holdFps;
+    bool _held;
+    Etw.Stat _sample;
+    double _fps;
+
+    public double Average => _frameSecs > 0 ? _frames / _frameSecs : 0;
+
+    public void ResetSession()
+    {
+        Array.Clear(_ftBuckets);
+        _frames = 0;
+        _frameSecs = _maxFps = _minFps = 0;
+    }
+
+    public void Update(Process process, Etw.Stat sample, DateTime now, bool front)
+    {
+        _sample = sample;
+        _fps = sample.FrameMs == null ? 0 : sample.Fps;
+        // Carry over one missing ETW batch, independently for each game.
+        if (_fps == 0 && _holdFps > 0 && !_held)
+        {
+            _fps = _holdFps;
+            _held = true;
+        }
+        else
+        {
+            _held = false;
+            _holdFps = _fps;
+        }
+        _fpsHist.Add((int)Math.Round(_fps));
+        if (_fpsHist.Count > 120) _fpsHist.RemoveAt(0);
+
+        if (sample.FrameMs is { Count: > 0 } frames)
+        {
+            _recent.Enqueue((now.Ticks, frames));
+            if (front && _fps >= 1)
+            {
+                _frames += frames.Count;
+                _frameSecs += frames.Sum() / 1000.0;
+                foreach (var ms in frames) _ftBuckets[Math.Min(2000, (int)(ms * 10))]++;
+                _maxFps = Math.Max(_maxFps, _fps);
+                if (_frameSecs > 10) _minFps = _minFps == 0 ? _fps : Math.Min(_minFps, _fps);
+            }
+        }
+        while (_recent.Count > 0 && now.Ticks - _recent.Peek().t > TimeSpan.TicksPerSecond * 60) _recent.Dequeue();
+
+        try
+        {
+            process.Refresh();
+            var cpu = process.TotalProcessorTime;
+            var at = DateTime.UtcNow;
+            if (_lastCpu != TimeSpan.Zero)
+                _cpuPct = (cpu - _lastCpu).TotalMilliseconds / Math.Max(1, (at - _lastCpuAt).TotalMilliseconds) / Environment.ProcessorCount * 100;
+            _lastCpu = cpu;
+            _lastCpuAt = at;
+            _ramGb = process.WorkingSet64 / 1073741824.0;
+        }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    public LiveStats Read()
+    {
+        var recentMs = _recent.SelectMany(r => r.ms).OrderByDescending(x => x).ToList();
+        double ft = _sample.FrameMs is { Count: > 0 } ? _sample.FrameMs.Average() : 0;
+        return new LiveStats(Math.Round(_fps), Math.Round(ft, 1), Math.Round(LowPct(recentMs, 0.01)),
+            Math.Round(LowPct(recentMs, 0.001)), Math.Round(Average), Math.Round(Low1Buckets()),
+            Math.Round(_maxFps), Math.Round(_minFps), _sample.Source, _fpsHist, Math.Round(_cpuPct), Math.Round(_ramGb, 2));
+    }
+
+    static double LowPct(List<double> sortedMs, double pct)
+    {
+        if (sortedMs.Count < 20) return 0;
+        double avgMs = sortedMs.Take(Math.Max(1, (int)(sortedMs.Count * pct))).Average();
+        return avgMs > 0 ? 1000 / avgMs : 0;
+    }
+
+    public double Low1Buckets()
+    {
+        long total = _ftBuckets.Sum(); if (total < 100) return 0;
+        long want = Math.Max(1, total / 100), got = 0; double sum = 0;
+        for (int i = 2000; i >= 0 && got < want; i--)
+        {
+            long take = Math.Min(_ftBuckets[i], want - got);
+            sum += take * (i + 0.5) / 10.0; got += take;
+        }
+        return sum > 0 ? 1000 / (sum / got) : 0;
+    }
+}
+
+sealed record LiveStats(double fps, double ft, double low1, double low01, double avg, double sLow1,
+    double max, double min, string? api, List<int> hist, double cpu, double ram);
 
 sealed record Session(string n, string exe, string? appid, string store, long start, long end, int sec, double avg, double low1, string? img);
 
 sealed class Tracker(int port)
 {
+    const int PushLimitBytes = 64 * 1024; // PhoneBox's per-value limit
     readonly HttpClient _http = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/"), Timeout = TimeSpan.FromSeconds(3) };
     readonly Dictionary<int, (string path, bool lib, string exe)> _procCache = [];
     readonly HashSet<string> _ignore = new(StringComparer.OrdinalIgnoreCase);
@@ -319,18 +425,12 @@ sealed class Tracker(int port)
     readonly List<string> _folders = []; // folders.txt: everything inside counts as a game (lower case, ending in \)
     List<Session> _hist = [];
     GameInfo? _game;
-    // session statistics
-    readonly List<int> _fpsHist = [];
-    readonly Queue<(long t, List<double> ms)> _recent = new();
-    readonly long[] _ftBuckets = new long[2001]; // 0.1 ms each, up to 200 ms
-    long _frames; double _frameSecs; double _maxFps; double _minFps = double.MaxValue;
-    TimeSpan _lastCpu; DateTime _lastCpuAt;
-    double _cpuPct; double _ramGb;
+    readonly Dictionary<int, GameInfo> _games = [];
+    readonly int _desktopSession = Process.GetCurrentProcess().SessionId;
     DateTime _lastIdlePush = DateTime.MinValue, _lastPlayingPush = DateTime.MinValue, _lastSave = DateTime.MinValue;
     int _idleCount;
     string? _etwError;
     public static string? Forced;
-    double _holdFps; bool _held;
 
     const string WallpaperEngineAppId = "431960";
 
@@ -357,7 +457,7 @@ sealed class Tracker(int port)
     public void Stop()
     {
         try { if (_game != null) EndSession(DateTime.Now); } catch { }
-        try { _http.DeleteAsync("api/push/playing").Wait(1500); } catch { }
+        ClearPlaying();
     }
 
     public void Run(string? etwError)
@@ -446,94 +546,96 @@ sealed class Tracker(int port)
         var now = DateTime.Now;
         int fg = ForegroundPid(out IntPtr hwnd);
 
-        if (_game != null && (_game.Proc == null || _game.Proc.HasExited)) EndSession(now);
-
-        // --force <exe>: locks on the busiest process with that name, in front or not
-        if (Forced != null && _game == null)
+        foreach (var g in _games.Values.ToArray())
         {
-            foreach (var kv in stats.OrderByDescending(k => k.Value.Fps))
+            if (!g.Proc.HasExited) continue;
+            if (g == _game) EndSession(now);
+            _games.Remove(g.Pid);
+            _procCache.Remove(g.Pid);
+            g.Proc.Dispose();
+        }
+
+        GameInfo? foreground = null;
+        if (Forced == null)
+        {
+            foreach (var (pid, sample) in stats)
             {
-                var (p, _, e) = Inspect((int)kv.Key);
-                if (e.Equals(Forced, StringComparison.OrdinalIgnoreCase) && kv.Value.Fps >= 5) { StartSession((int)kv.Key, p, e, now); break; }
+                if (sample.Fps >= 5)
+                    DetectGame((int)pid, (int)pid == fg ? hwnd : IntPtr.Zero, now);
+            }
+            _games.TryGetValue(fg, out foreground);
+        }
+        else if (_game == null)
+        {
+            // --force selects just the busiest process matching the requested executable.
+            foreach (var (pid, sample) in stats.OrderByDescending(k => k.Value.Fps))
+            {
+                if (sample.Fps < 5) break;
+                var (path, _, exe) = Inspect((int)pid);
+                if (!exe.Equals(Forced, StringComparison.OrdinalIgnoreCase)) continue;
+                foreground = TrackGame((int)pid, path, exe, now);
+                if (foreground != null) break;
             }
         }
 
-        // a new game in front?
-        if (fg > 0 && fg != Environment.ProcessId && (_game == null || _game.Pid != fg) && stats.TryGetValue((uint)fg, out var fst) && fst.Fps >= 5)
+        if (foreground != null && foreground != _game)
         {
-            var (path, lib, exe) = Inspect(fg);
-            // Store package: the catalog decides (null = still asking; tried again next second).
-            // With a game already open, only a library / include.txt game replaces it (any fullscreen window is not enough).
-            bool? storeGame = null; bool packaged = false;
-            if (!_include.Contains(exe) && PackageFamily(fg) is { } pfn) { packaged = true; storeGame = IsStoreGame(pfn); }
-            bool candidate = packaged ? storeGame == true : (lib || _include.Contains(exe) || (_game == null && IsFullscreen(hwnd)));
-            if (path != "" && !_ignore.Contains(exe) && !IsWallpaperEnginePath(path) && candidate)
-            {
-                if (_game != null) EndSession(now);
-                StartSession(fg, path, exe, now);
-            }
+            if (_game != null) EndSession(now);
+            StartSession(foreground, now);
         }
 
-        if (_game != null)
+        foreach (var g in _games.Values)
         {
-            stats.TryGetValue((uint)_game.Pid, out var st);
-            double fps = st.FrameMs == null ? 0 : st.Fps;
-            // an ETW batch that came late is not a drop to 0: repeat the last value once
-            if (fps == 0 && _holdFps > 0 && !_held) { fps = _holdFps; _held = true; } else { _held = false; _holdFps = fps; }
-            bool front = fg == _game.Pid;
-            _fpsHist.Add((int)Math.Round(fps));
-            if (_fpsHist.Count > 120) _fpsHist.RemoveAt(0);
-            if (st.FrameMs != null && st.FrameMs.Count > 0)
-            {
-                _recent.Enqueue((now.Ticks, st.FrameMs));
-                // session averages only count time in front with the game drawing
-                if (front && fps >= 1)
-                {
-                    _frames += st.FrameMs.Count; _frameSecs += st.FrameMs.Sum() / 1000.0;
-                    foreach (var m in st.FrameMs) _ftBuckets[Math.Min(2000, (int)(m * 10))]++;
-                    if (fps > _maxFps) _maxFps = fps;
-                    if (_frameSecs > 10 && fps < _minFps) _minFps = fps;
-                }
-            }
-            while (_recent.Count > 0 && now.Ticks - _recent.Peek().t > TimeSpan.TicksPerSecond * 60) _recent.Dequeue();
-            UpdateProcess();
+            stats.TryGetValue((uint)g.Pid, out var sample);
+            g.Stats.Update(g.Proc, sample, now, fg == g.Pid);
+            if (g.AppId != null && SteamArt(g.AppId) is { } art) g.Img = art;
+        }
 
-            double ft = st.FrameMs is { Count: > 0 } ? st.FrameMs.Average() : 0;
-            var recentMs = _recent.SelectMany(r => r.ms).ToList();
-            double low1 = LowPct(recentMs, 0.01), low01 = LowPct(recentMs, 0.001);
-            double avg = _frameSecs > 0 ? _frames / _frameSecs : 0;
-            if (_game.AppId != null && SteamArt(_game.AppId) is { } art) _game.Img = art;
+        var displayed = _game ?? _games.Values.FirstOrDefault();
+        if (displayed != null)
+        {
+            _idleCount = 0;
+            var live = displayed.Stats.Read();
+            bool front = fg == displayed.Pid;
             FixCovers();
-            int sec = (int)(now - _game.Start).TotalSeconds;
-            Push("game", new
+            int sec = _game != null ? (int)(now - _game.Start).TotalSeconds : 0;
+            var background = _games.Values.Where(g => g != displayed).Select(g => new
+            {
+                g = DescribeGame(g, includeIcon: false),
+                live = g.Stats.Read()
+            }).ToList();
+            var payload = new
             {
                 on = true,
                 t = Ms(now),
-                g = new { n = _game.Name, exe = _game.Exe, store = _game.Store, appid = _game.AppId, img = _game.Img, icon = _game.Icon, start = Ms(_game.Start), steamMin = _game.SteamMin },
+                g = DescribeGame(displayed),
                 front,
-                fps = Math.Round(fps, 0),
-                ft = Math.Round(ft, 1),
-                low1 = Math.Round(low1, 0),
-                low01 = Math.Round(low01, 0),
-                avg = Math.Round(avg, 0),
-                sLow1 = Math.Round(Low1Buckets(), 0),
-                max = Math.Round(_maxFps, 0),
-                min = _minFps == double.MaxValue ? 0 : Math.Round(_minFps, 0),
-                api = st.Source,
-                hist = _fpsHist,
-                cpu = Math.Round(_cpuPct, 0),
-                ram = Math.Round(_ramGb, 2),
-                sec,
+                live.fps, live.ft, live.low1, live.low01, live.avg, live.sLow1,
+                live.max, live.min, live.api, live.hist, live.cpu, live.ram,
+                sec = _game != null ? (int?)sec : null,
                 today = TodaySec(now) + sec,
-                week = WeekTop(now, _game.Name, sec),
+                week = WeekTop(now, _game?.Name, sec),
                 recent = Recent(),
-            });
-            if ((now - _lastPlayingPush).TotalSeconds >= 5) { Push("playing", true, 15); _lastPlayingPush = now; }
-            if ((now - _lastSave).TotalSeconds >= 60) { SaveCurrent(now); _lastSave = now; }
-            if (Program.ConsoleOn) Program.Log($"{_game.Name}: {fps:0} fps ({st.Source}) ft {ft:0.0} ms, 1% {low1:0}, avg {avg:0}, {(front ? "front" : "background")}, cpu {_cpuPct:0}%");
+                background,
+            };
+            var json = JsonSerializer.Serialize(payload);
+            while (background.Count > 0 && Encoding.UTF8.GetByteCount(json) > PushLimitBytes)
+            {
+                background.RemoveAt(background.Count - 1);
+                json = JsonSerializer.Serialize(payload);
+            }
+            PushJson("game", json);
+            if ((_game != null || _lastPlayingPush != DateTime.MinValue) && (now - _lastPlayingPush).TotalSeconds >= 5)
+            {
+                Push("playing", true, 15);
+                _lastPlayingPush = now;
+            }
+            if (_game != null && (now - _lastSave).TotalSeconds >= 60) { SaveCurrent(now); _lastSave = now; }
+            if (Program.ConsoleOn) Program.Log($"{displayed.Name}: {live.fps:0} fps ({live.api}) ft {live.ft:0.0} ms, 1% {live.low1:0}, avg {live.avg:0}, {(front ? "front" : "background")}, cpu {live.cpu:0}%");
         }
         else if ((now - _lastIdlePush).TotalSeconds >= 30 || _idleCount == 0)
         {
+            if (_idleCount == 0 && _lastPlayingPush != DateTime.MinValue) ClearPlaying();
             _lastIdlePush = now; _idleCount++;
             FixCovers();
             Push("game", new
@@ -551,26 +653,11 @@ sealed class Tracker(int port)
 
     static long Ms(DateTime d) => new DateTimeOffset(d).ToUnixTimeMilliseconds();
 
-    /// <summary>"1% low" = average FPS of the slowest 1% of frames.</summary>
-    static double LowPct(List<double> ms, double pct)
+    static object DescribeGame(GameInfo g, bool includeIcon = true) => new
     {
-        if (ms.Count < 20) return 0;
-        var sorted = ms.OrderByDescending(x => x).ToList();
-        int n = Math.Max(1, (int)(sorted.Count * pct));
-        double avgMs = sorted.Take(n).Average();
-        return avgMs > 0 ? 1000 / avgMs : 0;
-    }
-    double Low1Buckets()
-    {
-        long total = _ftBuckets.Sum(); if (total < 100) return 0;
-        long want = Math.Max(1, total / 100), got = 0; double sum = 0;
-        for (int i = 2000; i >= 0 && got < want; i--)
-        {
-            long take = Math.Min(_ftBuckets[i], want - got);
-            sum += take * (i + 0.5) / 10.0; got += take;
-        }
-        return sum > 0 ? 1000 / (sum / got) : 0;
-    }
+        id = g.Id, n = g.Name, exe = g.Exe, store = g.Store, appid = g.AppId,
+        img = g.Img, icon = includeIcon ? g.Icon : null, start = Ms(g.Start), steamMin = g.SteamMin
+    };
 
     int TodaySec(DateTime now)
     {
@@ -589,23 +676,55 @@ sealed class Tracker(int port)
     object[] Recent() => _hist.AsEnumerable().Reverse().Take(6).Select(s => (object)new { s.n, s.start, s.sec, avg = Math.Round(s.avg), low1 = Math.Round(s.low1), s.img }).ToArray();
 
     // ---- session
-    void StartSession(int pid, string path, string exe, DateTime now)
+    void DetectGame(int pid, IntPtr foregroundWindow, DateTime now)
     {
-        var g = new GameInfo { Pid = pid, Path = path, Exe = exe, Start = now };
-        try { g.Proc = Process.GetProcessById(pid); } catch { }
-        Identify(g);
+        if (pid <= 0 || pid == Environment.ProcessId || _games.ContainsKey(pid)) return;
+        var (path, lib, exe) = Inspect(pid);
+        if (path == "" || _ignore.Contains(exe) || IsWallpaperEnginePath(path)) return;
+
+        // Store packages use their catalog entry. For an unknown desktop program, fullscreen
+        // qualifies only when no game has been selected yet.
+        bool candidate = _include.Contains(exe) || (PackageFamily(pid) is { } pfn
+            ? IsStoreGame(pfn) == true
+            : lib ||
+                (_game == null && foregroundWindow != IntPtr.Zero && IsFullscreen(foregroundWindow)));
+        if (candidate) TrackGame(pid, path, exe, now);
+    }
+
+    GameInfo? TrackGame(int pid, string path, string exe, DateTime now)
+    {
+        try
+        {
+            var process = Process.GetProcessById(pid);
+            if (process.SessionId != _desktopSession || process.HasExited)
+            {
+                process.Dispose();
+                return null;
+            }
+            var g = new GameInfo { Pid = pid, Path = path, Exe = exe, Start = now, Proc = process };
+            Identify(g);
+            _games.Add(pid, g);
+            return g;
+        }
+        catch (ArgumentException) { return null; } // Process closed during discovery.
+        catch (InvalidOperationException) { return null; }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    void StartSession(GameInfo g, DateTime now)
+    {
         _game = g;
-        _fpsHist.Clear(); _recent.Clear(); Array.Clear(_ftBuckets);
-        _frames = 0; _frameSecs = 0; _maxFps = 0; _minFps = double.MaxValue; _lastCpu = TimeSpan.Zero; _cpuPct = 0; _ramGb = 0;
-        _lastPlayingPush = DateTime.MinValue; _lastSave = now;
-        Program.Log($"game: {g.Name} ({g.Store}{(g.AppId != null ? " " + g.AppId : "")}) pid {pid} {path}");
+        g.Start = now;
+        g.Stats.ResetSession();
+        _lastSave = now;
+        Program.Log($"game: {g.Name} ({g.Store}{(g.AppId != null ? " " + g.AppId : "")}) pid {g.Pid} {g.Path}");
     }
 
     Session Snapshot(DateTime end)
     {
         var g = _game!;
         return new Session(g.Name, g.Exe, g.AppId, g.Store, Ms(g.Start), Ms(end), (int)(end - g.Start).TotalSeconds,
-            Math.Round(_frameSecs > 0 ? _frames / _frameSecs : 0, 1), Math.Round(Low1Buckets(), 1), g.Img);
+            Math.Round(g.Stats.Average, 1), Math.Round(g.Stats.Low1Buckets(), 1), g.Img);
     }
 
     void SaveCurrent(DateTime now)
@@ -621,31 +740,23 @@ sealed class Tracker(int port)
         if (s.sec >= 60) { _hist.Add(s); SaveHistory(); }
         try { File.Delete(Program.DataPath("current-session.json")); } catch { }
         _game = null; _idleCount = 0;
+    }
+
+    void ClearPlaying()
+    {
         try { _http.DeleteAsync("api/push/playing").Wait(1500); } catch { }
+        _lastPlayingPush = DateTime.MinValue;
     }
 
-    void UpdateProcess()
-    {
-        var p = _game?.Proc; if (p == null) return;
-        try
-        {
-            p.Refresh();
-            var cpu = p.TotalProcessorTime; var at = DateTime.UtcNow;
-            if (_lastCpu != TimeSpan.Zero)
-                _cpuPct = (cpu - _lastCpu).TotalMilliseconds / Math.Max(1, (at - _lastCpuAt).TotalMilliseconds) / Environment.ProcessorCount * 100;
-            _lastCpu = cpu; _lastCpuAt = at;
-            _ramGb = p.WorkingSet64 / 1073741824.0;
-        }
-        catch { }
-    }
+    void Push(string key, object body, int ttl = 0) => PushJson(key, JsonSerializer.Serialize(body), ttl);
 
-    void Push(string key, object body, int ttl = 0)
+    void PushJson(string key, string json, int ttl = 0)
     {
         try
         {
-            var c = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8);
+            using var c = new StringContent(json, Encoding.UTF8);
             c.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            var r = _http.PostAsync("api/push/" + key + (ttl > 0 ? "?ttl=" + ttl : ""), c).Result;
+            using var r = _http.PostAsync("api/push/" + key + (ttl > 0 ? "?ttl=" + ttl : ""), c).Result;
             if (!r.IsSuccessStatusCode) Program.Log($"push {key}: {(int)r.StatusCode} {r.Content.ReadAsStringAsync().Result}");
         }
         catch (Exception ex) { if (Program.ConsoleOn) Program.Log("push: " + ex.Message); }
@@ -664,7 +775,7 @@ sealed class Tracker(int port)
         bool lib = path != "" && (GameFolders.Any(low.Contains) || _folders.Any(f => low.StartsWith(f, StringComparison.Ordinal)));
         var res = (path, lib, Path.GetFileNameWithoutExtension(path));
         if (_procCache.Count > 500) _procCache.Clear();
-        _procCache[pid] = res;
+        if (path != "") _procCache[pid] = res;
         return res;
     }
 

@@ -4,10 +4,17 @@
 
 A **Games** page for [PhoneBox](https://github.com/ersinkoc/phonebox): while you play on your Windows PC, the phone on
 your desk shows the live FPS, frame time, 1% / 0.1% lows, a 2-minute FPS chart, the game's cover art, the session timer,
-today's play time and GPU / CPU / RAM load, for the whole PC and for the game itself. When you are not playing it shows your recent sessions and the games you
-played most this week.
+today's play time and GPU / CPU / RAM load, for the whole PC and for the game itself. When you are not playing it shows your last
+session and your games ranked by play time, for the last 7 days or for all time.
 
 ![Games tab while playing](docs/screenshot-en.png)
+
+<p>
+  <img src="docs/idle-en.png" width="67%" alt="Games tab with no game running: last session and play time per game">
+  <img src="docs/portrait-en.png" width="16%" alt="Games tab on a portrait widget, with the My games and PC tabs">
+</p>
+
+<sub>Screenshots with made-up games and numbers. Left: no game running, "Total" selected. Right: a portrait widget.</sub>
 
 > Community add-on. It is not part of PhoneBox and not affiliated with its author. It only uses PhoneBox's public
 > local API (`/api/push`, `/api/settings`) and its **Custom HTML** widget, so the PhoneBox app and agent are unchanged.
@@ -19,8 +26,13 @@ played most this week.
   hooked into the game, so anti-cheat systems are not involved. Works on any monitor and with any GPU.
 - **Knows what you are playing.** Steam (name, cover, total hours on Steam), Xbox / Game Pass (official name and art
   from the Microsoft Store catalog), Epic, GOG and plain `.exe` games.
-- **Play time.** Session timer, today's total, top games of the last 7 days, recent sessions with the
-  game's icon and average FPS.
+- **Play time.** Session timer, today's total and a **My games** board: your top 5 games of the last **7 days** or
+  of all time (**Total**, since the collector was installed), each with its time, average FPS, last day played and icon.
+- **Average and max on the chart.** Dashed lines mark the session's average and highest FPS.
+- **Several games at once.** Every game that is drawing gets a button with its live FPS; tap one to watch it, or
+  go back to following the one in front.
+- **Fits any widget size.** Landscape, portrait (with **My games** / **PC** tabs) and small sizes, down to a single
+  line with the game and its FPS.
 - **Opens itself.** A PhoneBox rule switches the phone to the Games tab when a game starts and back when it ends.
 - **Your lists.** Plain-text files to include or ignore programs and to add your own game folders.
 - **English and Portuguese**, following the phone's language.
@@ -90,16 +102,18 @@ The [illustrated guide (PDF, English and Portuguese)](docs/guide.pdf) explains t
 
 ```
 game ──frames──▶ Windows ETW ──▶ PhoneBoxGamesTab.exe ──POST /api/push/game (1/s)──▶ PhoneBox agent ──▶ phone
+                                         ├─────────────POST /api/push/gamestats (on change, 1/min while playing)──▶ phone
                                          └─────────────POST /api/push/playing (ttl 15 s)──▶ rule: open the Games tab
 ```
 
 - `collector/`: the collector (C#, .NET 10, no NuGet packages). It opens a real-time ETW session named
   `PhoneBoxGamesTab-<user>`, counts `Present` events per process, and computes FPS from the intervals between frames.
-- `widget/games-widget.html`: the Custom HTML widget. It reads `phonebox.data.push.game` (from the collector) and
+- `widget/games-widget.html`: the Custom HTML widget. It reads `phonebox.data.push.game` and `phonebox.data.push.gamestats` (from the collector) and
   `phonebox.data.state.pc` (CPU, GPU and RAM from PhoneBox itself). The game's own GPU use comes from Windows' "GPU
   Engine" performance counters, the same ones Task Manager shows.
-- History (sessions of 1 minute or more) stays on your PC, in `%LOCALAPPDATA%\PhoneBoxGamesTab\history.json`,
-  and the small game icons for the recent list in `icons.json` next to it.
+- History (sessions of 1 minute or more) stays on your PC, in `%LOCALAPPDATA%\PhoneBoxGamesTab\history.json`;
+  the play time per game for "Total" in `totals.json` (every session of 10 seconds or more, with no limit on how many);
+  and the small game icons in `icons.json`, all in the same folder. On first start `totals.json` is built from the history.
 
 Command-line options of `bin\PhoneBoxGamesTab.exe`: `--port <n>`, `--console` (prints the state every second),
 `--test` (prints the FPS of every process that draws, for 5 seconds), `--force <exe>` (treats that program as the game).

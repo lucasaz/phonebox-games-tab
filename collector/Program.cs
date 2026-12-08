@@ -477,6 +477,25 @@ sealed record LiveStats(double fps, double ft, double low1, double low01, double
 
 sealed record Session(string n, string exe, string? appid, string store, long start, long end, int sec, double avg, double low1, string? img);
 
+/// <summary>Play time of one game for "Total" (totals.json, without the 1000-session limit of the history).</summary>
+sealed class GameTotal
+{
+    public long sec { get; set; }
+    public double fpsSec { get; set; } // sum of average fps x seconds, for the weighted average
+    public long fpsBase { get; set; }  // seconds that had a measured average
+    public long last { get; set; }
+    public string exe { get; set; } = "";
+    public string? appid { get; set; }
+    public string? img { get; set; }
+    public GameTotal Clone() => (GameTotal)MemberwiseClone();
+}
+
+sealed class Totals
+{
+    public long since { get; set; }
+    public Dictionary<string, GameTotal> games { get; set; } = [];
+}
+
 sealed class Tracker(int port)
 {
     const int PushLimitBytes = 64 * 1024; // PhoneBox's per-value limit
@@ -492,6 +511,10 @@ sealed class Tracker(int port)
     DateTime _lastIdlePush = DateTime.MinValue, _lastPlayingPush = DateTime.MinValue, _lastSave = DateTime.MinValue;
     int _idleCount;
     string? _etwError;
+    Totals _totals = new();
+    Session? _recovered; // the session that was running when the collector stopped (counts in Total even under 60 s)
+    DateTime _lastStatsPush = DateTime.MinValue;
+    bool _statsDirty = true;
     public static string? Forced;
 
     const string WallpaperEngineAppId = "431960";
@@ -531,6 +554,7 @@ sealed class Tracker(int port)
         Etw.CheckLayout();
         LoadLists();
         LoadHistory();
+        LoadTotals();
         LoadIcons();
         var next = DateTime.Now;
         while (true)
@@ -590,8 +614,10 @@ sealed class Tracker(int port)
             {
                 var s = JsonSerializer.Deserialize<Session>(File.ReadAllText(cur));
                 if (s != null && s.sec >= 60) _hist.Add(s);
+                _recovered = s;
                 File.Delete(cur);
             }
+            _hist.Sort((x, y) => x.end.CompareTo(y.end)); // in order: a recovered session may be an old one
             // programs added to the ignore list later leave the history too
             int before = _hist.Count;
             _hist.RemoveAll(s => _ignore.Contains(s.exe) || s.appid == WallpaperEngineAppId);
@@ -704,6 +730,7 @@ sealed class Tracker(int port)
                 _lastPlayingPush = now;
             }
             if (_game != null && (now - _lastSave).TotalSeconds >= 60) { SaveCurrent(now); _lastSave = now; }
+            PushStats(now, _game != null ? 60 : 600);
             if (Program.ConsoleOn) Program.Log($"{displayed.Name}: {live.fps:0} fps ({live.api}) ft {live.ft:0.0} ms, 1% {live.low1:0}, avg {live.avg:0}, {(front ? "front" : "background")}, cpu {live.cpu:0}%, gpu {(live.gpu is { } usage ? usage.ToString("0") + "%" : "n/a")}");
         }
         else if ((now - _lastIdlePush).TotalSeconds >= 30 || _idleCount == 0)
@@ -721,6 +748,7 @@ sealed class Tracker(int port)
                 last = _hist.Count > 0 ? _hist[^1] : null,
                 lastIcon = _hist.Count > 0 ? _icons.GetValueOrDefault(_hist[^1].exe) : null,
             });
+            PushStats(now, 600);
         }
     }
 
@@ -752,6 +780,114 @@ sealed class Tracker(int port)
         s.n, s.start, s.sec, avg = Math.Round(s.avg), low1 = Math.Round(s.low1), s.img,
         icon = icons ? _icons.GetValueOrDefault(s.exe) : null,
     }).ToArray();
+
+    // ---- totals for the "My games" panel (push "gamestats", apart from "game" because of the 64 KB limit per value):
+    // 7 days from the history, "Total" from its own file (per Windows user, %LOCALAPPDATA%\PhoneBoxGamesTab\totals.json).
+    // Sent when they change (a session started or ended), every minute while playing and every 10 minutes when idle.
+    void LoadTotals()
+    {
+        var p = Program.DataPath("totals.json");
+        try
+        {
+            bool existed = File.Exists(p);
+            if (existed) _totals = JsonSerializer.Deserialize<Totals>(File.ReadAllText(p)) ?? new();
+            else
+            {
+                foreach (var s in _hist) AddToTotals(s);
+                Program.Log($"totals: started from the history ({_hist.Count} sessions)");
+            }
+            // interrupted session: without the file the history was the base, and it already has it when over 60 s
+            if (_recovered is { } r && r.sec >= 10 && (existed || r.sec < 60)) AddToTotals(r);
+            int before = _totals.games.Count;
+            foreach (var (n, a) in _totals.games.ToArray())
+                if (_ignore.Contains(a.exe) || a.appid == WallpaperEngineAppId) _totals.games.Remove(n);
+            if (before != _totals.games.Count) Program.Log($"totals: removed {before - _totals.games.Count} ignored programs");
+            SaveTotals();
+        }
+        catch (Exception ex)
+        {
+            Program.Log("totals: " + ex.Message);
+            try { File.Copy(p, p + ".error", true); } catch { }
+        }
+        _recovered = null;
+    }
+
+    void SaveTotals()
+    {
+        try { File.WriteAllText(Program.DataPath("totals.json"), JsonSerializer.Serialize(_totals)); }
+        catch (Exception ex) { Program.Log("totals: " + ex.Message); }
+    }
+
+    void AddToTotals(Session s)
+    {
+        Add(_totals.games, s);
+        if (_totals.since == 0 || s.start < _totals.since) _totals.since = s.start;
+    }
+
+    static void Add(Dictionary<string, GameTotal> d, Session s)
+    {
+        if (!d.TryGetValue(s.n, out var a)) d[s.n] = a = new GameTotal();
+        a.sec += s.sec;
+        if (s.avg > 0) { a.fpsSec += s.avg * s.sec; a.fpsBase += s.sec; }
+        if (s.end >= a.last) { a.last = s.end; a.exe = s.exe; a.appid = s.appid ?? a.appid; a.img = s.img ?? a.img; }
+    }
+
+    void PushStats(DateTime now, int interval)
+    {
+        if (!_statsDirty && (now - _lastStatsPush).TotalSeconds < interval) return;
+        _statsDirty = false; _lastStatsPush = now;
+        // icons (base64) are heavy: over the limit they go only to games without a cover, then to none
+        string json = "";
+        for (int level = 0; level < 3; level++)
+        {
+            json = JsonSerializer.Serialize(BuildStats(now, level));
+            if (Encoding.UTF8.GetByteCount(json) <= PushLimitBytes) break;
+        }
+        PushJson("gamestats", json);
+    }
+
+    object BuildStats(DateTime now, int level)
+    {
+        var cur = _game != null ? Snapshot(now) : null;
+        var since7 = Ms(now.Date.AddDays(-6));
+        var week = new Dictionary<string, GameTotal>();
+        foreach (var s in _hist.Where(s => s.end > since7)) Add(week, s);
+        var total = _totals.games.ToDictionary(kv => kv.Key, kv => kv.Value.Clone());
+        long since = _totals.since;
+        if (cur != null)
+        {
+            Add(week, cur);
+            Add(total, cur);
+            if (since == 0) since = cur.start;
+        }
+        return new
+        {
+            week = Period(week, null, level),
+            total = Period(total, since > 0 ? since : null, level),
+            cur = cur != null ? new { cur.n, cur.sec } : null, // the widget adds the seconds played since this push
+        };
+    }
+
+    object Period(Dictionary<string, GameTotal> d, long? since, int level)
+    {
+        var sorted = d.OrderByDescending(kv => kv.Value.sec).ToList();
+        var rest = sorted.Skip(5).ToList();
+        return new
+        {
+            sec = sorted.Sum(kv => kv.Value.sec),
+            since,
+            games = sorted.Take(5).Select(kv => new
+            {
+                n = kv.Key,
+                kv.Value.sec,
+                avg = kv.Value.fpsBase > 0 ? (double?)Math.Round(kv.Value.fpsSec / kv.Value.fpsBase) : null,
+                kv.Value.last,
+                icon = level == 0 || (level == 1 && kv.Value.img == null) ? _icons.GetValueOrDefault(kv.Value.exe) : null,
+                kv.Value.img,
+            }).ToArray(),
+            others = new { count = rest.Count, sec = rest.Sum(kv => kv.Value.sec) },
+        };
+    }
 
     // ---- small game icons for the recent list (per Windows user, in %LOCALAPPDATA%\PhoneBoxGamesTab\icons.json, by exe)
     Dictionary<string, string> _icons = new(StringComparer.OrdinalIgnoreCase);
@@ -815,6 +951,7 @@ sealed class Tracker(int port)
         g.Start = now;
         g.Stats.ResetSession();
         RememberIcon(g);
+        _statsDirty = true;
         _lastSave = now;
         Program.Log($"game: {g.Name} ({g.Store}{(g.AppId != null ? " " + g.AppId : "")}) pid {g.Pid} {g.Path}");
     }
@@ -837,6 +974,8 @@ sealed class Tracker(int port)
         var s = Snapshot(now);
         Program.Log($"end: {s.n}, {s.sec / 60} min, avg {s.avg:0} fps, 1% low {s.low1:0}");
         if (s.sec >= 60) { _hist.Add(s); SaveHistory(); }
+        if (s.sec >= 10) { AddToTotals(s); SaveTotals(); }
+        _statsDirty = true;
         try { File.Delete(Program.DataPath("current-session.json")); } catch { }
         _game = null; _idleCount = 0;
     }
@@ -1017,7 +1156,20 @@ sealed class Tracker(int port)
                 && SteamArt(s.appid) is { } img) { s = s with { img = img }; changed = true; }
             _hist[i] = s;
         }
-        if (changed) SaveHistory();
+        if (changed) { SaveHistory(); _statsDirty = true; }
+        // the same placeholder name in the Total file (merged into the real name if that is there already)
+        foreach (var (n, a) in _totals.games.ToArray())
+        {
+            if (a.appid == null || !IsPlaceholderName(n) || SteamName(a.appid) is not { } name) continue;
+            _totals.games.Remove(n);
+            if (_totals.games.TryGetValue(name, out var b))
+            {
+                b.sec += a.sec; b.fpsSec += a.fpsSec; b.fpsBase += a.fpsBase; b.last = Math.Max(b.last, a.last);
+                b.img ??= a.img;
+            }
+            else _totals.games[name] = a;
+            SaveTotals(); _statsDirty = true;
+        }
     }
 
     static readonly Dictionary<string, (string? name, string? img, string? kind)> _storeCache = [];

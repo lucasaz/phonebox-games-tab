@@ -4,10 +4,17 @@
 
 Uma página **Games** para o [PhoneBox](https://github.com/ersinkoc/phonebox): enquanto você joga no PC com Windows, o
 celular na mesa mostra o FPS ao vivo, o tempo de quadro, 1% / 0,1% low, um gráfico de FPS de 2 minutos, a capa do jogo,
-o cronômetro da sessão, o tempo jogado hoje e o uso de GPU / CPU / RAM, do PC inteiro e do próprio jogo. Quando você não está jogando, mostra as sessões
-recentes e os jogos mais jogados da semana.
+o cronômetro da sessão, o tempo jogado hoje e o uso de GPU / CPU / RAM, do PC inteiro e do próprio jogo. Quando você não está jogando, mostra a última
+sessão e seus jogos por tempo jogado, nos últimos 7 dias ou desde sempre.
 
 ![Aba Games durante o jogo](docs/screenshot-pt.png)
+
+<p>
+  <img src="docs/idle-pt.png" width="67%" alt="Aba Games sem jogo aberto: última sessão e tempo jogado por jogo">
+  <img src="docs/portrait-pt.png" width="16%" alt="Aba Games num widget em pé, com as abas Meus jogos e PC">
+</p>
+
+<sub>Capturas com jogos e números inventados. À esquerda: sem jogo aberto, com "Total" escolhido. À direita: widget em pé.</sub>
 
 > Complemento da comunidade. Não faz parte do PhoneBox e não tem ligação com o autor dele. Usa só a API local pública
 > do PhoneBox (`/api/push`, `/api/settings`) e o widget **Custom HTML**, então o app e o agente do PhoneBox não mudam.
@@ -19,8 +26,14 @@ recentes e os jogos mais jogados da semana.
   FrameView. Nada é injetado no jogo, então anti-cheat não entra na história. Funciona em qualquer monitor e GPU.
 - **Sabe o que você está jogando.** Steam (nome, capa, horas totais na Steam), Xbox / Game Pass (nome e arte oficiais
   do catálogo da Microsoft Store), Epic, GOG e jogos `.exe` soltos.
-- **Tempo de jogo.** Cronômetro da sessão, total de hoje, mais jogados dos últimos 7 dias, sessões recentes com o
-  ícone do jogo e o FPS médio.
+- **Tempo de jogo.** Cronômetro da sessão, total de hoje e o quadro **Meus jogos**: seus 5 jogos mais jogados nos
+  últimos **7 dias** ou desde sempre (**Total**, desde que o coletor foi instalado), cada um com o tempo, o FPS médio,
+  o último dia jogado e o ícone.
+- **Média e máximo no gráfico.** Linhas tracejadas marcam o FPS médio e o mais alto da sessão.
+- **Vários jogos ao mesmo tempo.** Cada jogo que está desenhando ganha um botão com o FPS ao vivo; toque para
+  acompanhá-lo, ou volte a seguir o que está na frente.
+- **Cabe em qualquer tamanho de widget.** Deitado, em pé (com as abas **Meus jogos** / **PC**) e tamanhos pequenos,
+  até uma linha só com o jogo e o FPS.
 - **Abre sozinha.** Uma regra do PhoneBox leva o celular para a aba Games quando um jogo abre e volta quando ele fecha.
 - **Suas listas.** Arquivos de texto para incluir ou ignorar programas e para adicionar suas pastas de jogos.
 - **Português e inglês**, seguindo o idioma do celular.
@@ -90,16 +103,18 @@ O [guia ilustrado (PDF, inglês e português)](docs/guide.pdf) explica as listas
 
 ```
 jogo ──quadros──▶ ETW do Windows ──▶ PhoneBoxGamesTab.exe ──POST /api/push/game (1/s)──▶ agente PhoneBox ──▶ celular
+                                              ├──────────POST /api/push/gamestats (quando muda, 1/min jogando)──▶ celular
                                               └──────────POST /api/push/playing (ttl 15 s)──▶ regra: abre a aba Games
 ```
 
 - `collector/`: o coletor (C#, .NET 10, sem pacotes NuGet). Abre uma sessão ETW em tempo real chamada
   `PhoneBoxGamesTab-<usuário>`, conta os eventos `Present` por processo e calcula o FPS pelos intervalos entre quadros.
-- `widget/games-widget.html`: o widget Custom HTML. Lê `phonebox.data.push.game` (do coletor) e `phonebox.data.state.pc`
+- `widget/games-widget.html`: o widget Custom HTML. Lê `phonebox.data.push.game` e `phonebox.data.push.gamestats` (do coletor) e `phonebox.data.state.pc`
   (CPU, GPU e RAM do próprio PhoneBox). O uso da GPU pelo jogo vem dos contadores de desempenho "GPU Engine" do
   Windows, os mesmos que o Gerenciador de Tarefas mostra.
-- O histórico (sessões de 1 minuto ou mais) fica no seu PC, em `%LOCALAPPDATA%\PhoneBoxGamesTab\history.json`,
-  e os ícones pequenos dos jogos da lista de recentes em `icons.json`, ao lado.
+- O histórico (sessões de 1 minuto ou mais) fica no seu PC, em `%LOCALAPPDATA%\PhoneBoxGamesTab\history.json`; o
+  tempo por jogo do "Total" em `totals.json` (toda sessão de 10 segundos ou mais, sem limite de quantidade); e os ícones
+  pequenos dos jogos em `icons.json`, tudo na mesma pasta. Na primeira vez, o `totals.json` é montado a partir do histórico.
 
 Opções de linha de comando do `bin\PhoneBoxGamesTab.exe`: `--port <n>`, `--console` (mostra o estado a cada segundo),
 `--test` (mostra por 5 segundos o FPS de cada programa que desenha), `--force <exe>` (trata esse programa como o jogo).

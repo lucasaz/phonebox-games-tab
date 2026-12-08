@@ -28,6 +28,7 @@ session and your games ranked by play time, for the last 7 days or for all time.
   from the Microsoft Store catalog), Epic, GOG and plain `.exe` games.
 - **Play time.** Session timer, today's total and a **My games** board: your top 5 games of the last **7 days** or
   of all time (**Total**, since the collector was installed), each with its time, average FPS, last day played and icon.
+  These times are counted by the collector on this PC (see [About play time](#about-play-time)).
 - **Average and max on the chart.** Dashed lines mark the session's average and highest FPS.
 - **Several games at once.** Every game that is drawing gets a button with its live FPS; tap one to watch it, or
   go back to following the one in front.
@@ -143,9 +144,43 @@ playing and your Windows language and region.
 | Nothing updates | Check that the task **PhoneBox Games Tab** is running and read `%LOCALAPPDATA%\PhoneBoxGamesTab\collector.log`. |
 | Which programs draw frames? | `bin\PhoneBoxGamesTab.exe --test` |
 
+### About play time
+
+The play time in the tab (today, 7 days, Total and each session) is **counted by the collector on this PC**, so it is
+not the same number your store shows:
+
+- it starts when you install the collector: earlier play time is not imported;
+- it only counts while the collector is running and the game is open on this PC (not on other PCs, consoles or
+  cloud gaming);
+- Epic, GOG, Xbox / Game Pass, emulators and other stores do not share their play time, so for those games the
+  collector's count is the only one;
+- the only store number shown is **Total on Steam**, on the session screen of Steam games: Steam's own total, plus
+  the session in progress.
+
+So for a Steam game, "Total on Steam" and the board's "Total" can differ, and that is expected.
+
 Known limits: Steam writes its total hours when a game closes, so during a session the tab adds the current session on
 top. The FPS shown is the rate at which the game presents frames (like PresentMon's "FPS"), not what a variable-refresh
 monitor ends up displaying.
+
+## Thanks
+
+Thank you to everyone who helped make this tab better, with code, reports or ideas:
+
+- [@OtosanX](https://github.com/OtosanX): tracking several games at once with a game picker
+  ([#5](https://github.com/lucasaz/phonebox-games-tab/pull/5)) and leaving Wallpaper Engine out
+  ([#4](https://github.com/lucasaz/phonebox-games-tab/pull/4)).
+- [@luizfss](https://github.com/luizfss): rounded VRAM total ([#2](https://github.com/lucasaz/phonebox-games-tab/pull/2)).
+- [@orlane2c](https://github.com/orlane2c): ideas and mockups that improved the layout (the My games board, 7 days /
+  Total, average and max lines on the chart), MuMu Player support and many size tests ([#6](https://github.com/lucasaz/phonebox-games-tab/issues/6)).
+- [@Jynxomniac](https://github.com/Jynxomniac), [@TheDrewKey](https://github.com/TheDrewKey) and
+  [@w3bFinger](https://github.com/w3bFinger): the reports that found the "Collector not responding" clock bug
+  ([#1](https://github.com/lucasaz/phonebox-games-tab/issues/1)).
+- [@MrS1mbaa](https://github.com/MrS1mbaa): a detailed test on a Redmi 8 with an AMD GPU
+  ([#3](https://github.com/lucasaz/phonebox-games-tab/issues/3)).
+- [@ersinkoc](https://github.com/ersinkoc), for [PhoneBox](https://github.com/ersinkoc/phonebox) itself.
+
+Ideas, reports and pull requests are welcome.
 
 ## License
 

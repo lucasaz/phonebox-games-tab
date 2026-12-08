@@ -28,7 +28,8 @@ sessão e seus jogos por tempo jogado, nos últimos 7 dias ou desde sempre.
   do catálogo da Microsoft Store), Epic, GOG e jogos `.exe` soltos.
 - **Tempo de jogo.** Cronômetro da sessão, total de hoje e o quadro **Meus jogos**: seus 5 jogos mais jogados nos
   últimos **7 dias** ou desde sempre (**Total**, desde que o coletor foi instalado), cada um com o tempo, o FPS médio,
-  o último dia jogado e o ícone.
+  o último dia jogado e o ícone. Esses tempos são contados pelo coletor neste PC (veja
+  [Sobre o tempo de jogo](#sobre-o-tempo-de-jogo)).
 - **Média e máximo no gráfico.** Linhas tracejadas marcam o FPS médio e o mais alto da sessão.
 - **Vários jogos ao mesmo tempo.** Cada jogo que está desenhando ganha um botão com o FPS ao vivo; toque para
   acompanhá-lo, ou volte a seguir o que está na frente.
@@ -144,9 +145,43 @@ jogando e o idioma e a região do seu Windows.
 | Nada atualiza | Confira se a tarefa **PhoneBox Games Tab** está rodando e leia `%LOCALAPPDATA%\PhoneBoxGamesTab\collector.log`. |
 | Quais programas desenham? | `bin\PhoneBoxGamesTab.exe --test` |
 
+### Sobre o tempo de jogo
+
+O tempo de jogo da aba (hoje, 7 dias, Total e cada sessão) é **contado pelo coletor neste PC**, então não é o mesmo
+número que a sua loja mostra:
+
+- começa quando você instala o coletor: o tempo jogado antes não é importado;
+- só conta enquanto o coletor está rodando e o jogo está aberto neste PC (não em outros PCs, consoles ou jogos na
+  nuvem);
+- Epic, GOG, Xbox / Game Pass, emuladores e outras lojas não informam o tempo jogado, então para esses jogos a conta
+  do coletor é a única;
+- o único número de loja mostrado é o **Total na Steam**, na tela da sessão dos jogos da Steam: o total da própria
+  Steam, mais a sessão em andamento.
+
+Por isso, num jogo da Steam, o "Total na Steam" e o "Total" do quadro podem ser diferentes, e isso é esperado.
+
 Limites conhecidos: a Steam grava as horas totais quando o jogo fecha, então durante a sessão a aba soma a sessão atual.
 O FPS mostrado é a taxa em que o jogo apresenta quadros (como o "FPS" do PresentMon), não o que um monitor com taxa
 variável acaba exibindo.
+
+## Agradecimentos
+
+Obrigado a todos que ajudaram a melhorar esta aba, com código, relatos ou ideias:
+
+- [@OtosanX](https://github.com/OtosanX): acompanhar vários jogos ao mesmo tempo, com o seletor de jogos
+  ([#5](https://github.com/lucasaz/phonebox-games-tab/pull/5)), e deixar o Wallpaper Engine de fora
+  ([#4](https://github.com/lucasaz/phonebox-games-tab/pull/4)).
+- [@luizfss](https://github.com/luizfss): total de VRAM arredondado ([#2](https://github.com/lucasaz/phonebox-games-tab/pull/2)).
+- [@orlane2c](https://github.com/orlane2c): ideias e desenhos que melhoraram o layout (o quadro Meus jogos, 7 dias /
+  Total, linhas de média e máximo no gráfico), o suporte ao MuMu Player e muitos testes de tamanho ([#6](https://github.com/lucasaz/phonebox-games-tab/issues/6)).
+- [@Jynxomniac](https://github.com/Jynxomniac), [@TheDrewKey](https://github.com/TheDrewKey) e
+  [@w3bFinger](https://github.com/w3bFinger): os relatos que revelaram o bug do relógio ("Coletor sem resposta")
+  ([#1](https://github.com/lucasaz/phonebox-games-tab/issues/1)).
+- [@MrS1mbaa](https://github.com/MrS1mbaa): um teste detalhado num Redmi 8 com GPU AMD
+  ([#3](https://github.com/lucasaz/phonebox-games-tab/issues/3)).
+- [@ersinkoc](https://github.com/ersinkoc), pelo próprio [PhoneBox](https://github.com/ersinkoc/phonebox).
+
+Ideias, relatos e pull requests são bem-vindos.
 
 ## Licença
 

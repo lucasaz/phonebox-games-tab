@@ -60,6 +60,16 @@ body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-nu
   .has-game-picker .k{padding:4px 6px}
   .has-game-picker .meter{font-size:11px}
 }
+/* landscape: the picker sits in the free space under the game info, so the FPS and PC columns keep the full height.
+   The left column reserves the picker's height and the cover shrinks if the two would collide. */
+@container (min-width:561px){
+  .games-shell{position:relative;grid-template-rows:minmax(0,1fr)}
+  #game-picker{position:absolute;left:0;bottom:0;width:30%;max-height:92px;flex-wrap:wrap;justify-content:flex-start;align-content:flex-start;overflow:hidden auto;padding:0}
+  .game-choice{max-width:100%}
+  .has-game-picker .root>.col:first-child{padding-bottom:calc(var(--picker-h,40px) + 6px);overflow:hidden}
+  .has-game-picker .root>.col:first-child>*{flex-shrink:0}
+  .has-game-picker .root>.col:first-child>.cover{flex-shrink:1;min-height:0}
+}
 .sys{display:flex;flex-direction:column;gap:8px}
 /* retrato / estreito: game info, then FPS (the chart takes the spare height), then the PC meters in two columns.
    Each section clips its own overflow instead of drawing over the next one. */
@@ -291,6 +301,7 @@ function renderPicker(games, displayedId) {
   existing.forEach(function (button) { button.remove(); });
   picker.hidden = choices.length === 0;
   picker.parentElement.classList.toggle('has-game-picker', !picker.hidden);
+  picker.parentElement.style.setProperty('--picker-h', picker.offsetHeight + 'px');
 }
 function render(force) {
   var d = G && (G.data || G); var root = document.getElementById('root');

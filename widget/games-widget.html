@@ -2,6 +2,7 @@
 <style>
 body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-numeric:tabular-nums}
 *{box-sizing:border-box}
+.games-shell{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}
 .root{height:100%;display:grid;grid-template-columns:30% 1fr 27%;gap:16px;min-height:0}
 .col{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
 .lbl{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:#8a94a3}
@@ -45,6 +46,20 @@ body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-nu
 .big{font-size:clamp(26px,13cqh,48px);font-weight:800;color:#eef2f6;line-height:1}
 .warn{font-size:11.5px;color:#fbbf24}
 .sep{height:1px;background:#232a3a;margin:2px 0}
+#game-picker{display:flex;justify-content:safe flex-end;gap:6px;overflow-x:auto;padding:5px 2px 1px;min-width:0}
+#game-picker[hidden]{display:none}
+.game-choice{display:flex;align-items:center;gap:8px;flex:0 0 auto;max-width:220px;min-height:40px;padding:4px 10px;border:1px solid #36304e;border-radius:8px;background:#1b2130;color:#eef2f6;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.game-choice:focus-visible{outline:2px solid #a78bfa;outline-offset:-3px}
+.choice-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.choice-fps{color:#a78bfa;white-space:nowrap}
+@container (max-height:290px){
+  .game-choice{min-height:32px}
+  .has-game-picker .col{gap:4px}
+  .has-game-picker .cover{max-height:29cqh}
+  .has-game-picker .fps{font-size:clamp(44px,23cqh,70px)}
+  .has-game-picker .k{padding:4px 6px}
+  .has-game-picker .meter{font-size:11px}
+}
 .sys{display:flex;flex-direction:column;gap:8px}
 /* retrato / estreito: game info, then FPS (the chart takes the spare height), then the PC meters in two columns.
    Each section clips its own overflow instead of drawing over the next one. */
@@ -89,6 +104,8 @@ body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-nu
   .root>.col:nth-child(2)>.sep,.root>.col:nth-child(2)>.list{display:none}
 }
 @container (max-width:560px) and (max-height:130px){
+  #game-picker{padding:2px 2px 0}
+  .game-choice{min-height:25px;padding:2px 6px}
   .kpis{display:none}
 }
 /* one grid row: the game's name and the FPS (or today's time) side by side */
@@ -125,7 +142,10 @@ body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-nu
   .wk>.bar{display:none}
 }
 </style>
-<div class="root" id="root"><div class="idle" style="grid-column:1/-1">…</div></div>
+<div class="games-shell">
+  <div class="root" id="root"><div class="idle" style="grid-column:1/-1"></div></div>
+  <div id="game-picker" role="group" hidden></div>
+</div>
 <script>
 var PT = /^pt/i.test(navigator.language || '');
 var L = PT ? 'pt-BR' : (navigator.language || 'en-US');
@@ -140,10 +160,19 @@ var TX = {
   lastSess: ['Last session: ', 'Última sessão: '], avgFps: ['Average ', 'Média '], open: ['Open a game and it shows up here.', 'Abra um jogo e ele aparece aqui.'],
   stale: ['Collector not responding', 'Coletor sem resposta'], none: ['No game running', 'Nenhum jogo aberto'],
   played: ['played today', 'jogados hoje'], noFps: ['FPS unavailable: ', 'FPS indisponível: '],
-  todayAt: ['today ', 'hoje '], yest: ['yesterday ', 'ontem ']
+  todayAt: ['today ', 'hoje '], yest: ['yesterday ', 'ontem '],
+  games: ['Running games', 'Jogos abertos'], follow: ['Follow foreground', 'Seguir primeiro plano']
 };
 function T(k) { return TX[k][PT ? 1 : 0]; }
-var G = null, S = null, lastKey = '', seenT = null, seenAt = 0;
+var G = null, S = null, lastKey = '', seenT = null, seenAt = 0, pinnedGame = null;
+var picker = document.getElementById('game-picker');
+picker.setAttribute('aria-label', T('games'));
+picker.addEventListener('click', function (event) {
+  var button = event.target.closest('button[data-game]');
+  if (!button) return;
+  pinnedGame = button.dataset.game === 'auto' ? null : button.dataset.game;
+  render(true);
+});
 var nf1 = new Intl.NumberFormat(L, { maximumFractionDigits: 1 });
 function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 function hms(s) { s = Math.max(0, Math.floor(s)); var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' : '') + (h && m < 10 ? '0' : '') + m + ':' + (x < 10 ? '0' : '') + x; }
@@ -164,7 +193,7 @@ function kpi(v, l, c) { var k = el('div', 'k'); k.append(el('div', 'v' + (c ? ' 
 var coverCache = {};
 function cover(g) {
   // a capa é reaproveitada entre redesenhos (sem piscar nem baixar de novo)
-  var ck = (g.img || '') + '|' + (g.icon || '').length;
+  var ck = (g.img || '') + '|' + (g.icon || '');
   if (coverCache.k === ck) return coverCache.node;
   var c = el('div', 'cover'); coverCache = { k: ck, node: c };
   var ico = function () { if (g.icon) { var i = el('img', 'ico'); i.src = g.icon; c.replaceChildren(i); } else c.replaceChildren(el('div', 'big', '🎮')); };
@@ -184,9 +213,12 @@ function chart(cv, hist) {
   g.font = '10px Roboto, sans-serif'; g.fillStyle = '#5b6472'; g.strokeStyle = '#232a3a'; g.lineWidth = 1;
   var lastY = Infinity;
   [30, 60, 120, 144, 240].forEach(function (r) {
-    var y = h - r / max * (h - 4);
-    if (r > max || y < 11 || lastY - y < 12) return;
-    lastY = y; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(r, 2, y - 2);
+    if (r > max || h < 12) return;
+    var y = h - r / max * (h - 4), labelY = Math.max(10, y - 2);
+    if (lastY - labelY < 12) return;
+    lastY = labelY;
+    g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+    g.fillText(r, 2, labelY);
   });
   if (hist.length < 2) return;
   var x0 = w - (hist.length - 1) / (n - 1) * w;
@@ -232,14 +264,50 @@ function recentList(d) {
   r.forEach(function (s) { var row = el('div', 'row th'); row.append(thumb(s), el('span', 'n', s.n), el('span', 'd', hm(s.sec) + (s.avg ? ' · ' + s.avg + ' fps' : '') + ' · ' + ago(s.start))); c.append(row); });
   return c;
 }
+function renderPicker(games, displayedId) {
+  var choices = [];
+  if (pinnedGame !== null) choices.push({ id: 'auto', name: T('follow') });
+  games.forEach(function (item) {
+    if (String(item.g.id) === displayedId) return;
+    choices.push({ id: String(item.g.id), name: item.g.n, fps: item.live.fps });
+  });
+  var existing = new Map(Array.from(picker.children, function (button) {
+    return [button.dataset.game, button];
+  }));
+  choices.forEach(function (choice, index) {
+    var button = existing.get(choice.id);
+    if (!button) {
+      button = el('button', 'game-choice');
+      button.type = 'button';
+      button.dataset.game = choice.id;
+      button.append(el('span', 'choice-name'), el('span', 'choice-fps'));
+    }
+    button.firstElementChild.textContent = choice.name;
+    button.firstElementChild.title = choice.name;
+    button.lastElementChild.textContent = choice.fps == null ? '' : choice.fps + ' FPS';
+    if (picker.children[index] !== button) picker.insertBefore(button, picker.children[index] || null);
+    existing.delete(choice.id);
+  });
+  existing.forEach(function (button) { button.remove(); });
+  picker.hidden = choices.length === 0;
+  picker.parentElement.classList.toggle('has-game-picker', !picker.hidden);
+}
 function render(force) {
   var d = G && (G.data || G); var root = document.getElementById('root');
   if (!d) return;
   // age by when this device first saw d.t: d.t is the PC clock, which the phone clock may not match
   if (d.t !== seenT) { seenT = d.t; seenAt = performance.now(); }
   var stale = d.on && performance.now() - seenAt > 15000;
-  var key = JSON.stringify([d, stale, S && S.pc, innerWidth, innerHeight]);
+  var games = d.on && !stale && d.g.id != null ? [{ g: d.g, live: d }].concat(d.background || []) : [];
+  var pinned = games.find(function (item) { return String(item.g.id) === pinnedGame; });
+  if (!pinned) pinnedGame = null;
+  var key = JSON.stringify([d, S && S.pc, innerWidth, innerHeight, pinnedGame, stale]);
   if (key === lastKey && !force) return; lastKey = key;
+  var displayedId = pinnedGame === null && games.length ? String(games[0].g.id) : pinnedGame;
+  renderPicker(games, displayedId);
+  if (pinned && pinned !== games[0]) {
+    d = Object.assign({ on: true, g: pinned.g, front: false, today: d.today }, pinned.live);
+  }
   root.replaceChildren();
   root.classList.toggle('play', !!(d.on && !stale));
   if (d.on && !stale) {
@@ -249,9 +317,10 @@ function render(force) {
     var tags = el('div', 'tags'); tags.append(el('span', 'tag', g.store));
     if (d.api) tags.append(el('span', 'tag', d.api));
     if (!d.front) tags.append(el('span', 'tag bg', T('bg')));
-    a.append(tags, el('div', 'lbl acc', T('session')), el('div', 'timer', hms(d.sec)));
+    a.append(tags);
+    if (d.sec != null) a.append(el('div', 'lbl acc', T('session')), el('div', 'timer', hms(d.sec)));
     var s1 = el('div', 'sub'); s1.append(T('today')); s1.append(el('b', null, hm(d.today))); a.append(s1);
-    if (g.steamMin != null) { var s2 = el('div', 'sub hideN'); s2.append(T('steam')); s2.append(el('b', null, hm(g.steamMin * 60 + d.sec))); a.append(s2); }
+    if (g.steamMin != null) { var s2 = el('div', 'sub hideN'); s2.append(T('steam')); s2.append(el('b', null, hm(g.steamMin * 60 + (d.sec || 0)))); a.append(s2); }
     var b = el('div', 'col');
     var fb = el('div', 'fpsbox'); fb.append(el('span', 'fps ' + cls(d.fps), d.fps), el('span', 'fpsu', 'FPS'));
     var ftx = el('span', 'sub', d.ft ? nf1.format(d.ft) + ' ms' : ''); ftx.style.marginLeft = 'auto'; fb.append(ftx);

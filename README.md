@@ -28,6 +28,7 @@ session and your games ranked by play time, for the last 7 days or for all time.
   from the Microsoft Store catalog), Epic, GOG and plain `.exe` games.
 - **Play time.** Session timer, today's total and a **My games** board: your top 5 games of the last **7 days** or
   of all time (**Total**, since the collector was installed), each with its time, average FPS, last day played and icon.
+  Tap a game to see its sessions (date, length, average FPS): the whole week in 7 days, the latest 10 in Total.
   These times are counted by the collector on this PC (see [About play time](#about-play-time)).
 - **Average and max on the chart.** Dashed lines mark the session's average and highest FPS.
 - **Several games at once.** Every game that is drawing gets a button with its live FPS; tap one to watch it, or
@@ -172,7 +173,7 @@ Thank you to everyone who helped make this tab better, with code, reports or ide
   ([#4](https://github.com/lucasaz/phonebox-games-tab/pull/4)).
 - [@luizfss](https://github.com/luizfss): rounded VRAM total ([#2](https://github.com/lucasaz/phonebox-games-tab/pull/2)).
 - [@orlane2c](https://github.com/orlane2c): ideas and mockups that improved the layout (the My games board, 7 days /
-  Total, average and max lines on the chart), MuMu Player support and many size tests ([#6](https://github.com/lucasaz/phonebox-games-tab/issues/6)).
+  Total, average and max lines on the chart, the sessions of each game), MuMu Player support and many size tests ([#6](https://github.com/lucasaz/phonebox-games-tab/issues/6)).
 - [@Jynxomniac](https://github.com/Jynxomniac), [@TheDrewKey](https://github.com/TheDrewKey) and
   [@w3bFinger](https://github.com/w3bFinger): the reports that found the "Collector not responding" clock bug
   ([#1](https://github.com/lucasaz/phonebox-games-tab/issues/1)).

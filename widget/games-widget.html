@@ -47,7 +47,7 @@ body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-nu
 .seg{margin-left:auto;display:flex;background:#151a26;border-radius:99px;padding:3px;flex:none}
 .seg button{border:0;background:none;color:#8a94a3;font:inherit;font-size:12px;font-weight:700;padding:6px 12px;border-radius:99px;cursor:pointer}
 .seg button.on{background:#3b2f6b;color:#eef2f6}
-.trows{display:flex;flex-direction:column;gap:2px;min-height:0;overflow:hidden}
+.trows{display:flex;flex-direction:column;gap:2px;min-height:0;overflow:hidden auto;scrollbar-width:thin}
 .trow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;column-gap:10px;row-gap:4px;align-items:center;padding:5px 6px;border-radius:8px;flex:none}
 .trow.cur{background:#1e1a30;box-shadow:inset 2px 0 #a78bfa}
 .trow .thumb{grid-row:1/3;width:28px;height:28px}
@@ -55,6 +55,17 @@ body{box-sizing:border-box;padding:10px 14px;container-type:size;font-variant-nu
 .trow .tv{font-size:14px;font-weight:800;text-align:right;white-space:nowrap}
 .trow .bar{height:5px}
 .trow .ts{font-size:10.5px;color:#8a94a3;text-align:right;white-space:nowrap}
+/* a game's sessions, opened by tapping its row */
+.trow[data-game]{cursor:pointer}
+.trow.open{background:#1a1f2e}
+.trow.cur.open{background:#1e1a30}
+.sess{grid-column:2/-1;display:flex;flex-direction:column;gap:2px;margin-top:4px;padding-top:5px;border-top:1px solid #232a3a}
+.sess .sh{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;color:#8a94a3;margin-bottom:1px}
+.sess .sr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:baseline;font-size:11.5px;color:#c4cad4}
+.sess .sr span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sess b{font-weight:700;color:#eef2f6;white-space:nowrap}
+.sess em{font-style:normal;color:#8a94a3;min-width:4.5em;text-align:right;white-space:nowrap}
+.sess .more{font-size:10.5px;color:#8a94a3}
 .tot-o{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#8a94a3;border-top:1px solid #232a3a;padding:6px 6px 0;flex:none}
 .root.play>.totcol{display:none}
 /* the My games / PC buttons: only in tall portrait (see below); they live outside #root so a redraw never replaces them */
@@ -228,10 +239,12 @@ var TX = {
   games: ['Running games', 'Jogos abertos'], bgOpen: ['Open in background', 'Abertos ao fundo'], follow: ['Follow foreground', 'Seguir primeiro plano'],
   mine: ['My games', 'Meus jogos'], d7: ['7 days', '7 dias'], total: ['Total', 'Total'],
   weekSub: ['played in the last 7 days', 'jogadas nos últimos 7 dias'], since: ['recorded since ', 'registradas desde '],
+  sessWeek: ['Sessions · 7 days', 'Sessões · 7 dias'], sessLast: ['Latest sessions', 'Últimas sessões'],
+  sessOlder: [' older sessions', ' sessões mais antigas'], sessOlder1: [' older session', ' sessão mais antiga'],
   others: [' other games', ' outros jogos'], other1: [' other game', ' outro jogo'], playing: ['playing now', 'jogando agora']
 };
 function T(k) { return TX[k][PT ? 1 : 0]; }
-var G = null, ST = null, S = null, lastKey = '', seenT = null, seenAt = 0, pinnedGame = null;
+var G = null, ST = null, S = null, lastKey = '', seenT = null, seenAt = 0, pinnedGame = null, openGame = null;
 function saved(k, def, ok) { try { var v = localStorage.getItem('gamesTab.' + k); return ok.indexOf(v) >= 0 ? v : def; } catch (e) { return def; } }
 function save(k, v) { try { localStorage.setItem('gamesTab.' + k, v); } catch (e) { } }
 var tab = saved('tab', 'games', ['games', 'pc']), period = saved('period', 'week', ['week', 'total']);
@@ -260,6 +273,19 @@ shell.addEventListener('pointerdown', function (event) {
   var b = event.target.closest('button[data-period]'); if (!b) return;
   period = b.dataset.period; save('period', period); render(true);
 });
+// tapping a game in My games opens its sessions (tap again to close). The row is redrawn every second while playing,
+// so the game is noted on pointerdown and the tap counted on pointerup; a finger that moved was scrolling the list.
+var tapGame = null, tapX = 0, tapY = 0;
+shell.addEventListener('pointerdown', function (event) {
+  var r = event.target.closest('.trow[data-game]');
+  tapGame = r ? r.dataset.game : null; tapX = event.clientX; tapY = event.clientY;
+});
+shell.addEventListener('pointerup', function (event) {
+  var n = tapGame; tapGame = null;
+  if (n == null || Math.abs(event.clientX - tapX) > 10 || Math.abs(event.clientY - tapY) > 10) return;
+  openGame = openGame === n ? null : n; render(true);
+});
+shell.addEventListener('pointercancel', function () { tapGame = null; });
 var nf1 = new Intl.NumberFormat(L, { maximumFractionDigits: 1 });
 function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 function hms(s) { s = Math.max(0, Math.floor(s)); var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' : '') + (h && m < 10 ? '0' : '') + m + ':' + (x < 10 ? '0' : '') + x; }
@@ -324,16 +350,19 @@ function chart(cv, hist, avg, mx) {
   if (mx) lines.push({ v: mx, c: '#cbd5e1', t: T('max').toUpperCase() + ' ' + mx + (mx > max ? ' ↑' : '') });
   if (avg) lines.push({ v: avg, c: '#4ade80', t: T('avg').toUpperCase() + ' ' + avg });
   g.font = '700 10px Roboto, sans-serif'; g.textAlign = 'right'; g.setLineDash([4, 4]); g.lineWidth = 1;
-  var prev = -Infinity;
+  // when both sit at the same height (both above the scale), the second label goes to the left of the first one
+  var prev = -Infinity, prevX = w - 2, prevW = 0;
   lines.forEach(function (l) {
     var y = yOf(l.v);
     g.strokeStyle = l.c; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
     var ty = y - 3;
     if (ty < 10 || ty - prev < 11) ty = y + 11;
     if (ty > h - 1) ty = y - 3;
-    prev = ty;
-    g.fillStyle = '#0f131c'; var tw = g.measureText(l.t).width; g.fillRect(w - tw - 4, ty - 9, tw + 4, 11);
-    g.fillStyle = l.c; g.fillText(l.t, w - 2, ty);
+    var tw = g.measureText(l.t).width, x = w - 2;
+    if (Math.abs(ty - prev) < 11) x = prevX - prevW - 10;
+    prev = ty; prevX = x; prevW = tw;
+    g.fillStyle = '#0f131c'; g.fillRect(x - tw - 2, ty - 9, tw + 4, 11);
+    g.fillStyle = l.c; g.fillText(l.t, x, ty);
   });
   g.setLineDash([]); g.textAlign = 'left';
 }
@@ -368,7 +397,11 @@ function totals(d, current) {
     // "gamestats" comes once a minute while playing; ST.cur says how far the session in front had gone, add the rest
     var c = ST.cur, add = c && current != null && c.n === current && d.sec != null ? Math.max(0, d.sec - c.sec) : 0;
     if (!add) return p;
-    var games = p.games.map(function (x) { return x.n === current ? Object.assign({}, x, { sec: x.sec + add }) : x; });
+    var games = p.games.map(function (x) {
+      if (x.n !== current) return x;
+      var ss = x.ss && x.ss.length ? x.ss.slice(0, -1).concat([[x.ss[x.ss.length - 1][0], x.ss[x.ss.length - 1][1] + add, x.ss[x.ss.length - 1][2]]]) : x.ss;
+      return Object.assign({}, x, { sec: x.sec + add, ss: ss });
+    });
     games.sort(function (a, b) { return b.sec - a.sec; });
     return Object.assign({}, p, { sec: p.sec + add, games: games });
   }
@@ -377,6 +410,19 @@ function totals(d, current) {
     return { n: x.n, sec: x.sec, icon: r.icon, img: r.img, last: r.start, avg: r.avg };
   });
   return { sec: games.reduce(function (a, x) { return a + x.sec; }, 0), games: games };
+}
+// the open game's sessions, newest first: [start, sec, avg fps] from "gamestats" (7 days: the week's; Total: the latest 10)
+function sessions(x) {
+  var box = el('div', 'sess'), wk = period !== 'total';
+  box.append(el('div', 'sh', T(wk ? 'sessWeek' : 'sessLast')));
+  x.ss.slice().reverse().forEach(function (s) {
+    var row = el('div', 'sr');
+    var when = wk ? ago(s[0]) : new Date(s[0]).toLocaleDateString(L, { day: '2-digit', month: '2-digit', year: '2-digit' });
+    row.append(el('span', null, when), el('b', null, hm(s[1])), el('em', null, s[2] ? Math.round(s[2]) + ' fps' : '—'));
+    box.append(row);
+  });
+  if (x.ssMore) box.append(el('div', 'more', '+ ' + x.ssMore + T(x.ssMore === 1 ? 'sessOlder1' : 'sessOlder')));
+  return box;
 }
 function totCol(d, current) {
   var c = el('div', 'col tot totcol'), hasTotal = !!(ST && ST.total && ST.total.games);
@@ -401,6 +447,10 @@ function totCol(d, current) {
     if (x.avg) sub.push(Math.round(x.avg) + ' fps');
     sub.push(cur ? T('playing') : x.last ? day(x.last) : '');
     r.append(thumb(x), el('span', 'n', x.n), el('span', 'tv', hShort(x.sec)), b, el('span', 'ts', sub.filter(Boolean).join(' · ')));
+    if (x.ss && x.ss.length) {
+      r.dataset.game = x.n;
+      if (x.n === openGame) r.classList.add('open'), r.append(sessions(x));
+    }
     rows.append(r);
   });
   c.append(rows);
@@ -446,7 +496,7 @@ function render(force) {
   var games = d.on && !stale && d.g.id != null ? [{ g: d.g, live: d }].concat(d.background || []) : [];
   var pinned = games.find(function (item) { return String(item.g.id) === pinnedGame; });
   if (!pinned) pinnedGame = null;
-  var key = JSON.stringify([d, ST, S && S.pc, innerWidth, innerHeight, pinnedGame, stale, tab, period]);
+  var key = JSON.stringify([d, ST, S && S.pc, innerWidth, innerHeight, pinnedGame, stale, tab, period, openGame]);
   if (key === lastKey && !force) return; lastKey = key;
   // no game in a session (the one in front was closed) but others still drawing behind: show the idle screen, with
   // every running game in the picker so any of them can still be opened
@@ -457,6 +507,8 @@ function render(force) {
   if (pinned && pinned !== games[0]) {
     d = Object.assign({ on: true, g: pinned.g, front: false, today: d.today }, pinned.live);
   }
+  // the My games list is rebuilt on every redraw: keep where it was scrolled to
+  var oldRows = root.querySelector('.trows'), rowsTop = oldRows ? oldRows.scrollTop : 0;
   root.replaceChildren();
   root.classList.toggle('play', !!live);
   root.classList.toggle('bgonly', bgOnly);
@@ -495,6 +547,7 @@ function render(force) {
     if (bgOnly) l.append(el('div', 'lbl warn bg-l', T('bgOpen')));
     root.append(l, totCol(d, null), sysCol(null));
   }
+  var newRows = root.querySelector('.trows'); if (newRows && rowsTop) newRows.scrollTop = rowsTop;
 }
 phonebox.on('push', function (all) {
   if (!all) return;

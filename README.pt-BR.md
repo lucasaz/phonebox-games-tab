@@ -28,7 +28,8 @@ sessão e seus jogos por tempo jogado, nos últimos 7 dias ou desde sempre.
   do catálogo da Microsoft Store), Epic, GOG e jogos `.exe` soltos.
 - **Tempo de jogo.** Cronômetro da sessão, total de hoje e o quadro **Meus jogos**: seus 5 jogos mais jogados nos
   últimos **7 dias** ou desde sempre (**Total**, desde que o coletor foi instalado), cada um com o tempo, o FPS médio,
-  o último dia jogado e o ícone. Esses tempos são contados pelo coletor neste PC (veja
+  o último dia jogado e o ícone. Toque num jogo para ver as sessões dele (data, duração, FPS médio): todas da semana
+  em 7 dias, as últimas 10 em Total. Esses tempos são contados pelo coletor neste PC (veja
   [Sobre o tempo de jogo](#sobre-o-tempo-de-jogo)).
 - **Média e máximo no gráfico.** Linhas tracejadas marcam o FPS médio e o mais alto da sessão.
 - **Vários jogos ao mesmo tempo.** Cada jogo que está desenhando ganha um botão com o FPS ao vivo; toque para
@@ -173,7 +174,7 @@ Obrigado a todos que ajudaram a melhorar esta aba, com código, relatos ou ideia
   ([#4](https://github.com/lucasaz/phonebox-games-tab/pull/4)).
 - [@luizfss](https://github.com/luizfss): total de VRAM arredondado ([#2](https://github.com/lucasaz/phonebox-games-tab/pull/2)).
 - [@orlane2c](https://github.com/orlane2c): ideias e desenhos que melhoraram o layout (o quadro Meus jogos, 7 dias /
-  Total, linhas de média e máximo no gráfico), o suporte ao MuMu Player e muitos testes de tamanho ([#6](https://github.com/lucasaz/phonebox-games-tab/issues/6)).
+  Total, linhas de média e máximo no gráfico, as sessões de cada jogo), o suporte ao MuMu Player e muitos testes de tamanho ([#6](https://github.com/lucasaz/phonebox-games-tab/issues/6)).
 - [@Jynxomniac](https://github.com/Jynxomniac), [@TheDrewKey](https://github.com/TheDrewKey) e
   [@w3bFinger](https://github.com/w3bFinger): os relatos que revelaram o bug do relógio ("Coletor sem resposta")
   ([#1](https://github.com/lucasaz/phonebox-games-tab/issues/1)).

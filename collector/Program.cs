@@ -862,13 +862,15 @@ sealed class Tracker(int port)
         }
         return new
         {
-            week = Period(week, null, level),
-            total = Period(total, since > 0 ? since : null, level),
+            week = Period(week, null, level, cur, since7, 20),
+            total = Period(total, since > 0 ? since : null, level, cur, 0, 10),
             cur = cur != null ? new { cur.n, cur.sec } : null, // the widget adds the seconds played since this push
         };
     }
 
-    object Period(Dictionary<string, GameTotal> d, long? since, int level)
+    // ss = the game's latest sessions in the history (and the one being played), oldest first: [start, sec, avg fps];
+    // ssMore = how many older ones the history still has. The widget lists them when the game is tapped.
+    object Period(Dictionary<string, GameTotal> d, long? since, int level, Session? cur, long after, int maxSessions)
     {
         var sorted = d.OrderByDescending(kv => kv.Value.sec).ToList();
         var rest = sorted.Skip(5).ToList();
@@ -876,14 +878,22 @@ sealed class Tracker(int port)
         {
             sec = sorted.Sum(kv => kv.Value.sec),
             since,
-            games = sorted.Take(5).Select(kv => new
+            games = sorted.Take(5).Select(kv =>
             {
-                n = kv.Key,
-                kv.Value.sec,
-                avg = kv.Value.fpsBase > 0 ? (double?)Math.Round(kv.Value.fpsSec / kv.Value.fpsBase) : null,
-                kv.Value.last,
-                icon = level == 0 || (level == 1 && kv.Value.img == null) ? _icons.GetValueOrDefault(kv.Value.exe) : null,
-                kv.Value.img,
+                var all = _hist.Where(s => s.n == kv.Key && s.end > after).ToList();
+                if (cur != null && cur.n == kv.Key) all.Add(cur);
+                var shown = all.Skip(Math.Max(0, all.Count - maxSessions));
+                return new
+                {
+                    n = kv.Key,
+                    kv.Value.sec,
+                    avg = kv.Value.fpsBase > 0 ? (double?)Math.Round(kv.Value.fpsSec / kv.Value.fpsBase) : null,
+                    kv.Value.last,
+                    icon = level == 0 || (level == 1 && kv.Value.img == null) ? _icons.GetValueOrDefault(kv.Value.exe) : null,
+                    kv.Value.img,
+                    ss = shown.Select(s => new object?[] { s.start, s.sec, s.avg > 0 ? Math.Round(s.avg) : null }).ToArray(),
+                    ssMore = Math.Max(0, all.Count - maxSessions),
+                };
             }).ToArray(),
             others = new { count = rest.Count, sec = rest.Sum(kv => kv.Value.sec) },
         };

@@ -307,8 +307,9 @@ function meter(label, v, max, txt, col) {
 function kpi(v, l, c) { var k = el('div', 'k'); k.append(el('div', 'v' + (c ? ' ' + c : ''), v), el('div', 'l', l)); return k; }
 var coverCache = {};
 function cover(g) {
-  // the cover is reused between redraws (no flicker, no new download)
-  var ck = (g.img || '') + '|' + (g.icon || '');
+  // the cover is reused between redraws (no flicker, no new download). Keyed by the art alone when there is art: the
+  // idle push sends the icon and the background-game push does not, and alternating them must not rebuild it (#7)
+  var ck = g.img || g.icon || '';
   if (coverCache.k === ck) return coverCache.node;
   var c = el('div', 'cover'); coverCache = { k: ck, node: c };
   var ico = function () { if (g.icon) { var i = el('img', 'ico'); i.src = g.icon; c.replaceChildren(i); } else c.replaceChildren(el('div', 'big', '🎮')); };

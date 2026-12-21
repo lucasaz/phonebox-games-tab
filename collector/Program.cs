@@ -525,7 +525,7 @@ sealed class Tracker(int port)
     static readonly string[] BuiltInIgnore =
     [
         "explorer", "dwm", "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "arc", "discord", "teams", "ms-teams",
-        "olk", "outlook", "code", "devenv", "claude", "wallpaper32", "wallpaper64", "wallpaperservice32", "webwallpaper32", "ui32",
+        "olk", "outlook", "zoom", "code", "devenv", "claude", "wallpaper32", "wallpaper64", "wallpaperservice32", "webwallpaper32", "ui32",
         "wallpaperservice64", "webwallpaper64", "edgewallpaper64", "wallpaperui",
         "vlc", "mpc-hc64", "mpc-be64", "potplayermini64", "spotify", "deezer", "obs64", "steamwebhelper", "steam", "epicgameslauncher",
         "epicwebhelper", "battle.net", "eadesktop", "eabackgroundservice", "upc", "galaxyclient", "xboxpcapp", "gamingservices",

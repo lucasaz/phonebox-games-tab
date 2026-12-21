@@ -85,7 +85,7 @@ Every second the collector looks at the window in front. That program becomes th
 5. `folders.txt`: any program inside your own game folders (for example `D:\Games`).
 6. Fullscreen: a window that covers its whole monitor.
 
-Browsers, Discord, Teams, Wallpaper Engine, game launchers and similar programs are ignored by a built-in list.
+Browsers, Discord, Teams, Zoom, Wallpaper Engine, game launchers and similar programs are ignored by a built-in list.
 MuMu Player (`MuMuNxDevice`) counts as a game without any setup; add it to `ignore.txt` to turn that off.
 
 **Keeping your lists across updates:** the three files can also live in `%LOCALAPPDATA%\PhoneBoxGamesTab` (create them

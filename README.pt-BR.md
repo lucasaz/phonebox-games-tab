@@ -86,7 +86,7 @@ A cada segundo o coletor olha a janela em primeiro plano. Esse programa vira o j
 5. `folders.txt` (ou `pastas.txt`): qualquer programa dentro das suas pastas de jogos (por exemplo `D:\Jogos`).
 6. Tela cheia: uma janela que cobre o monitor inteiro.
 
-Navegadores, Discord, Teams, Wallpaper Engine, launchers e programas parecidos já são ignorados por uma lista interna.
+Navegadores, Discord, Teams, Zoom, Wallpaper Engine, launchers e programas parecidos já são ignorados por uma lista interna.
 O MuMu Player (`MuMuNxDevice`) conta como jogo sem configurar nada; coloque-o no `ignore.txt` para desligar isso.
 
 **Para não perder suas listas ao atualizar:** os três arquivos também podem ficar em `%LOCALAPPDATA%\PhoneBoxGamesTab`
